@@ -8,9 +8,11 @@ const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringif
 const display = (name: string) => (name ? name[0].toUpperCase() + name.slice(1) : name);
 const list = (names: string[]) => names.map(display).join(" and ");
 
-function presenceLine(p: ChatPresence): { text: string; tone: "reading" | "listening" | "none" } {
+function presenceLine(p: ChatPresence, waiting: number): { text: string; tone: "reading" | "listening" | "none" } {
   if (p.reading.length) return { text: `${list(p.reading)} ${p.reading.length > 1 ? "are" : "is"} reading…`, tone: "reading" };
   if (p.listening.length) return { text: `${list(p.listening)} ${p.listening.length > 1 ? "are" : "is"} listening`, tone: "listening" };
+  // An agent waiting without --chat only hears messages when you finish the review.
+  if (waiting > 0) return { text: "An agent is waiting for your review but not listening to chat — messages go with Finish review", tone: "none" };
   return { text: "No agent connected — messages go with your review", tone: "none" };
 }
 
@@ -19,6 +21,8 @@ interface Props {
   editor: Editor;
   messages: ChatMessage[];
   presence: ChatPresence;
+  /** Agents waiting on this document (with or without --chat). */
+  agentWaiting: number;
   onClose(): void;
   /** Scroll to and select a passage the agent pointed at; false if it isn't in the text. */
   onPoint(text: string): boolean;
@@ -77,7 +81,7 @@ export function ChatPanel(p: Props) {
     }
   };
 
-  const status = presenceLine(p.presence);
+  const status = presenceLine(p.presence, p.agentWaiting);
   const where = contextLabel(context);
   return (
     <aside className="chat" aria-label="Chat">
@@ -105,6 +109,11 @@ export function ChatPanel(p: Props) {
             <div className="chat-msg__meta">
               <span className="chat-msg__by">{display(m.by)}</span>
               <span title={m.createdAt}>{relativeTime(m.createdAt)}</span>
+              {m.role === "reviewer" && (
+                <button className="chat-msg__pin" onClick={() => void pin(i)} disabled={pinned.has(m.id)} title="Keep this exchange as a comment on the passage">
+                  {pinned.has(m.id) ? "Pinned as comment" : "Pin as comment"}
+                </button>
+              )}
             </div>
             {m.role === "reviewer" && (m.context.quote || contextLabel(m.context)) && (
               <button
@@ -127,11 +136,6 @@ export function ChatPanel(p: Props) {
               {!!m.context.suggestions?.length && (
                 <button className="chip" onClick={() => p.onSuggestions(m.context.suggestions!)}>
                   Proposed {m.context.suggestions.length} change{m.context.suggestions.length === 1 ? "" : "s"} ▸
-                </button>
-              )}
-              {m.role === "reviewer" && (
-                <button className="chat-msg__pin" onClick={() => void pin(i)} disabled={pinned.has(m.id)} title="Keep this exchange as a comment on the passage">
-                  {pinned.has(m.id) ? "Pinned as comment" : "Pin as comment"}
                 </button>
               )}
             </div>

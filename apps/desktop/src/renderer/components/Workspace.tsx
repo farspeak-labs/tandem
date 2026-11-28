@@ -409,6 +409,7 @@ export function Workspace({ session, api, initialMode = "suggest", note = false 
             editor={editor}
             messages={chat.messages}
             presence={chat.presence}
+            agentWaiting={status.agentWaiting}
             onClose={() => setChatOpen(false)}
             onPoint={pointAt}
             onSuggestions={showSuggestions}

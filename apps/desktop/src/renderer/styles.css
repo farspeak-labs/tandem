@@ -3833,6 +3833,7 @@ button {
 }
 .chat-msg__pin {
   all: unset;
+  margin-left: auto;
   font-size: 11px;
   color: var(--text-3);
   cursor: pointer;
