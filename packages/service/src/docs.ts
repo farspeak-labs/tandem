@@ -32,7 +32,24 @@ export type ServiceEvent =
   | { type: "comment.added" | "comment.replied" | "comment.resolved"; docId: string; id: string; by: string; body: string; re: string | null; mentions: string[] }
   | { type: "suggestion.resolved"; docId: string; id: string }
   | { type: "agent.edited"; docId: string; actor: string; mode: "suggest" | "edit"; suggestions: string[]; direct: number }
+  | ({ type: "chat.message" } & ReviewEvent)
+  | ({ type: "chat.presence"; docId: string } & ChatPresence)
   | ({ type: "review.completed" } & ReviewEvent);
+
+/** Who can hear the reviewer's chat right now: agents waiting with --chat, and those reading a message. */
+export interface ChatPresence {
+  listening: string[];
+  reading: string[];
+}
+
+/** A chat message: from the reviewer (with what they were looking at) or an agent (with pointers and proposed changes). */
+export interface ChatInput {
+  role: "reviewer" | "agent";
+  by: string;
+  body: string;
+  /** Reviewer: { quote, section, table: { row, column }, round }. Agent: { on, suggestions }. */
+  context?: Record<string, unknown>;
+}
 
 export interface OpenOptions {
   tags?: string[];
@@ -466,12 +483,28 @@ function projectFor(absPath: string): string | null {
   }
 }
 
-type Waiter = { docId: string; since: number; resolve: (events: ReviewEvent[]) => void; timer: NodeJS.Timeout };
+/** A wait on a doc. `chat` waiters (agents passing --chat) also wake for the reviewer's chat messages. */
+type Waiter = { docId: string; since: number; resolve: (events: ReviewEvent[]) => void; timer: NodeJS.Timeout; chat?: { actor: string } };
+
+/** @Names in a chat message; a message naming nobody goes to every listening agent. */
+export function chatMentions(body: string): string[] {
+  return [...body.matchAll(/(?:^|[^\w@])@([\w.-]+)/g)].map((m) => m[1].toLowerCase());
+}
+
+function forWaiter(w: Pick<Waiter, "chat">, e: ReviewEvent): boolean {
+  if (e.type === "review.completed") return true;
+  if (e.type !== "chat.message" || !w.chat || e.role !== "reviewer") return false;
+  const mentions = chatMentions(String(e.body ?? ""));
+  return mentions.length === 0 || mentions.includes(w.chat.actor.toLowerCase());
+}
 
 /** All open docs plus the review-event log and waits. */
 export class DocService {
   private docs = new Map<string, OpenDoc>();
   private waiters = new Set<Waiter>();
+  /** Per doc: agents that took a chat message and haven't answered or waited again. */
+  private reading = new Map<string, Set<string>>();
+  private presenceKey = new Map<string, string>();
   private listeners = new Set<(e: ServiceEvent) => void>();
 
   readonly library: Library;
@@ -644,6 +677,13 @@ export class DocService {
     const before = lastAgent ? this.store.getBlob(lastAgent.sha) : null;
     const current = open.markdown();
     const changes = before !== null && before !== current ? unifiedDiff(open.path, before, current, `round ${lastAgent!.n}`, "review") : null;
+    // Chat messages no agent heard live travel with the review.
+    const lastReview = this.store.eventsOfType(docId, "review.completed").at(-1)?.sequence ?? 0;
+    const delivered = this.store.chatDelivered(docId);
+    const chat = this.store
+      .eventsOfType(docId, "chat.message")
+      .filter((m) => m.role === "reviewer" && m.sequence > lastReview && !delivered.has(m.sequence))
+      .map(chatOut);
     const event = this.store.appendEvent(docId, "review.completed", {
       outcome,
       note: note ?? null,
@@ -651,6 +691,7 @@ export class DocService {
       path: open.path,
       summary: { openComments, suggestions },
       changes,
+      chat,
     });
     this.store.setStatus(docId, outcome === "approve" ? "approved" : "changes-requested");
     const round = this.store.addRound({
@@ -670,9 +711,51 @@ export class DocService {
     this.index(open, true);
     this.emit({ ...event, type: "review.completed" });
     for (const w of [...this.waiters]) {
-      if (w.docId === docId && event.sequence > w.since) this.finishWait(w, this.store.eventsAfter(docId, w.since));
+      if (w.docId === docId && event.sequence > w.since) this.finishWait(w, this.store.eventsAfter(docId, w.since).filter((e) => forWaiter(w, e)));
     }
+    this.reading.delete(docId);
+    this.updatePresence(docId);
     return event;
+  }
+
+  /** Adds a chat message, wakes the agents it's for, and updates who is reading. */
+  chat(docId: string, input: ChatInput): ReviewEvent {
+    const body = input.body.trim().slice(0, 8000);
+    if (!body) throw new Error("Empty message");
+    const event = this.store.appendEvent(docId, "chat.message", {
+      id: `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+      role: input.role,
+      by: input.by,
+      body,
+      context: input.context ?? {},
+    });
+    this.emit({ ...event, type: "chat.message" });
+    if (input.role === "agent") {
+      this.reading.get(docId)?.delete(input.by);
+    } else {
+      for (const w of [...this.waiters]) {
+        if (w.docId === docId && forWaiter(w, event)) this.finishWait(w, this.store.eventsAfter(docId, w.since).filter((e) => forWaiter(w, e)));
+      }
+    }
+    this.updatePresence(docId);
+    return event;
+  }
+
+  chatMessages(docId: string): ReviewEvent[] {
+    return this.store.eventsOfType(docId, "chat.message");
+  }
+
+  presence(docId: string): ChatPresence {
+    const listening = [...new Set([...this.waiters].filter((w) => w.docId === docId && w.chat).map((w) => w.chat!.actor))].sort();
+    return { listening, reading: [...(this.reading.get(docId) ?? [])].sort() };
+  }
+
+  private updatePresence(docId: string) {
+    const p = this.presence(docId);
+    const key = JSON.stringify(p);
+    if (this.presenceKey.get(docId) === key) return;
+    this.presenceKey.set(docId, key);
+    this.emit({ type: "chat.presence", docId, ...p });
   }
 
   latestSequence(): number {
@@ -680,14 +763,20 @@ export class DocService {
   }
 
   /** Resolves with events newer than `since`, or [] after the timeout. */
-  wait(docId: string, since: number, timeoutMs: number, signal?: AbortSignal): Promise<ReviewEvent[]> {
-    const existing = this.store.eventsAfter(docId, since);
-    if (existing.length) return Promise.resolve(existing);
+  wait(docId: string, since: number, timeoutMs: number, signal?: AbortSignal, chat?: { actor: string }): Promise<ReviewEvent[]> {
+    // Waiting again means the agent has finished with what it was reading.
+    if (chat && this.reading.get(docId)?.delete(chat.actor)) this.updatePresence(docId);
+    const existing = this.store.eventsAfter(docId, since).filter((e) => forWaiter({ chat }, e));
+    if (existing.length) {
+      this.delivered(docId, existing, chat);
+      return Promise.resolve(existing);
+    }
     return new Promise((resolve) => {
       const waiter: Waiter = {
         docId,
         since,
         resolve,
+        chat,
         timer: setTimeout(() => this.finishWait(waiter, []), timeoutMs),
       };
       this.waiters.add(waiter);
@@ -699,9 +788,21 @@ export class DocService {
   private finishWait(w: Waiter, events: ReviewEvent[]) {
     if (!this.waiters.delete(w)) return;
     clearTimeout(w.timer);
+    this.delivered(w.docId, events, w.chat);
     w.resolve(events);
     // A chunked waiter re-polls immediately; give it a moment before reporting zero.
     setTimeout(() => this.updateWaiting(w.docId), 1500);
+  }
+
+  /** An agent took chat messages: they won't repeat at Finish review, and it shows as reading. */
+  private delivered(docId: string, events: ReviewEvent[], chat?: { actor: string }) {
+    const msgs = events.filter((e) => e.type === "chat.message");
+    if (!chat || !msgs.length || events.some((e) => e.type === "review.completed")) return;
+    this.store.markChatDelivered(docId, msgs.map((m) => m.sequence));
+    let set = this.reading.get(docId);
+    if (!set) this.reading.set(docId, (set = new Set()));
+    set.add(chat.actor);
+    this.updatePresence(docId);
   }
 
   private updateWaiting(docId: string) {
@@ -711,6 +812,7 @@ export class DocService {
       open.agentWaiting = count;
       this.emit({ type: "agent.waiting", docId, count });
     }
+    this.updatePresence(docId);
   }
 
   closeAll() {
@@ -729,4 +831,9 @@ export function frontmatterData(fm: string): Record<string, unknown> {
   } catch {
     return {};
   }
+}
+
+/** A chat message as agents receive it. */
+export function chatOut(m: ReviewEvent) {
+  return { id: m.id, by: m.by, body: m.body, context: m.context ?? {}, at: m.createdAt, sequence: m.sequence };
 }

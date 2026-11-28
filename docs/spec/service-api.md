@@ -67,8 +67,19 @@ Long-poll. Returns as soon as an event with `sequence > since` exists for the do
 On timeout: `{ "events": [], "timedOut": true, "cursor": <since> }`. Events persist in SQLite, so a
 wait after a restart still sees them. While a wait is pending the doc's `agentWaiting` count is > 0.
 
+With `chat: true` and `actor`, the wait also returns the reviewer's `chat.message` events (unless the message
+@mentions only other agents). Messages delivered this way show the agent as "reading" until it posts a chat
+message or waits again, and they aren't repeated in the `chat` list of the next `review.completed`.
+
+### Chat
+- `GET /api/docs/:docId/chat` → `{ messages: [chat.message events], presence: { listening: [actor], reading: [actor] } }`
+- `POST /api/docs/:docId/chat` body `{ body, role?: "reviewer"|"agent", actor?, context? }`. Reviewer context:
+  `{ quote?, section?, table?: { row?, column? }, round? }`; agent context: `{ on?: "exact text", suggestions?: [ids] }`.
+- `review.completed` carries `chat`: reviewer messages since the previous review that no agent received live.
+
 ### `GET /api/events/stream?docId=…` (SSE)
-Server-sent events for the renderer: `doc.saved`, `doc.save-error`, `agent.waiting` (count), `review.completed`.
+Server-sent events for the renderer: `doc.saved`, `doc.save-error`, `agent.waiting` (count), `review.completed`,
+`chat.message`, `chat.presence` (`{ listening, reading }`).
 
 ## Status
 `GET /api/status` → `{ version, pid, startedAt, docs: number }` (no auth required).

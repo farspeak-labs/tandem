@@ -117,6 +117,38 @@ export class TandemApi {
     return res.json();
   }
 
+  async chat(): Promise<{ messages: ChatMessage[]; presence: ChatPresence }> {
+    return (await this.request(`${this.doc}/chat`)).json();
+  }
+
+  async sendChat(body: string, context: ChatContext): Promise<ChatMessage> {
+    const res = await this.request(`${this.doc}/chat`, {
+      method: "POST",
+      body: JSON.stringify({ body, context, actor: ACTOR }),
+      headers: { "Content-Type": "application/json" },
+    });
+    return res.json();
+  }
+
+  /** A comment anchored to `anchor` (or on the document), by `actor`. */
+  async comment(body: string, anchor: string | undefined, actor = ACTOR): Promise<{ id: string }> {
+    const res = await this.request(`${this.doc}/comment`, {
+      method: "POST",
+      body: JSON.stringify({ body, anchor, actor }),
+      headers: { "Content-Type": "application/json" },
+    });
+    return res.json();
+  }
+
+  async reply(re: string, body: string, actor = ACTOR): Promise<{ id: string }> {
+    const res = await this.request(`${this.doc}/reply`, {
+      method: "POST",
+      body: JSON.stringify({ re, body, actor }),
+      headers: { "Content-Type": "application/json" },
+    });
+    return res.json();
+  }
+
   async rounds(): Promise<Round[]> {
     return ((await (await this.request(`${this.doc}/rounds`)).json()) as { rounds: Round[] }).rounds;
   }
@@ -203,6 +235,33 @@ export async function readSse(body: ReadableStream<Uint8Array>, onEvent: (type: 
       onEvent(type, parsed);
     }
   }
+}
+
+/** What the reviewer was looking at when they wrote (reviewer messages), or where the agent points (agent messages). */
+export interface ChatContext {
+  quote?: string;
+  section?: string;
+  table?: { row?: string; column?: string };
+  round?: number;
+  /** Agent: a passage to point at. */
+  on?: string;
+  /** Agent: ids of suggestions it proposed with this message. */
+  suggestions?: string[];
+}
+
+export interface ChatMessage {
+  id: string;
+  sequence: number;
+  role: "reviewer" | "agent";
+  by: string;
+  body: string;
+  context: ChatContext;
+  createdAt: string;
+}
+
+export interface ChatPresence {
+  listening: string[];
+  reading: string[];
 }
 
 export interface ChangesInfo {

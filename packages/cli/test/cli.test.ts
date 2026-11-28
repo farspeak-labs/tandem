@@ -75,6 +75,53 @@ describe("tandem CLI", () => {
     expect(JSON.parse(out.at(-1)!)).toMatchObject({ outcome: "approve", note: "Ship it", summary: { openComments: 0 } });
   });
 
+  it("open --chat exits 11 on a chat message; say answers; wait --chat then gets the review", async () => {
+    const { file, out, deps, svc } = await setup();
+    const api = async (path: string, body?: unknown) =>
+      (await (
+        await fetch(`${svc.url}${path}`, {
+          method: body ? "POST" : "GET",
+          headers: { Authorization: `Bearer ${svc.token}`, "Content-Type": "application/json" },
+          body: body ? JSON.stringify(body) : undefined,
+        })
+      ).json()) as Record<string, any>;
+    const run = runCli(["open", file, "--chat", "--json"], deps);
+    const docId = await (async () => {
+      for (;;) {
+        const d = (await api("/api/docs")).docs.find((x: any) => x.path.endsWith("plan.md"));
+        if (d && (await api(`/api/docs/${d.docId}/chat`)).presence.listening.length) return d.docId as string;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    })();
+    await api(`/api/docs/${docId}/chat`, { body: "Why this order?", context: { quote: "Body.", section: "Plan" }, actor: "Ryan" });
+    expect(await run).toBe(EXIT.chat);
+    const got = JSON.parse(out.at(-1)!);
+    expect(got).toMatchObject({ outcome: "chat", chat: [{ by: "Ryan", body: "Why this order?", context: { quote: "Body.", section: "Plan" } }] });
+
+    expect(await runCli(["say", file, "Because", "it", "ships", "first.", "--on", "Body."], deps)).toBe(0);
+    const { messages, presence } = await api(`/api/docs/${docId}/chat`);
+    expect(messages.at(-1)).toMatchObject({ role: "agent", body: "Because it ships first.", context: { on: "Body." } });
+    expect(presence.reading).toEqual([]);
+
+    const again = runCli(["wait", file, "--since", String(got.cursor), "--chat", "--json"], deps);
+    setTimeout(() => void review(svc, file, "approve"), 300);
+    expect(await again).toBe(EXIT.approved);
+    expect(JSON.parse(out.at(-1)!)).toMatchObject({ outcome: "approve", chat: [] });
+  });
+
+  it("say --file proposes the edits as suggestions and links them from the message", async () => {
+    const { file, deps, svc } = await setup();
+    const next = join(mkdtempSync(join(tmpdir(), "tandem-next-")), "next.md");
+    writeFileSync(next, "# Plan\n\nBody, revised.\n");
+    expect(await runCli(["say", file, "Proposed a fix.", "--file", next], deps)).toBe(0);
+    const docs = (await (await fetch(`${svc.url}/api/docs`, { headers: { Authorization: `Bearer ${svc.token}` } })).json()) as { docs: any[] };
+    const docId = docs.docs.find((d) => d.path.endsWith("plan.md")).docId;
+    const chat = (await (await fetch(`${svc.url}/api/docs/${docId}/chat`, { headers: { Authorization: `Bearer ${svc.token}` } })).json()) as any;
+    expect(chat.messages.at(-1).context.suggestions.length).toBeGreaterThan(0);
+    for (let i = 0; i < 40 && !readFileSync(file, "utf8").includes("{"); i++) await new Promise((r) => setTimeout(r, 50));
+    expect(readFileSync(file, "utf8")).toMatch(/\{(\+\+|~~)/);
+  });
+
   it("exits 10 on changes requested", async () => {
     const { file, deps, svc } = await setup();
     const run = runCli(["open", file], deps);

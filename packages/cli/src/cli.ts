@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const EXIT = { approved: 0, error: 1, usage: 2, timeout: 3, changes: 10 } as const;
+export const EXIT = { approved: 0, error: 1, usage: 2, timeout: 3, changes: 10, chat: 11 } as const;
 
 /** Markdown and MultiMarkdown files (same list as `MARKDOWN_EXTENSIONS` in @tandem/core). */
 const isMarkdownPath = (path: string) => /\.(?:md|markdown|mmd|multimarkdown)$/i.test(path);
@@ -42,8 +42,9 @@ export function defaultDeps(): Deps {
 const HELP = `tandem — write and review Markdown plans with agents
 
 Usage:
-  tandem open <file.md> [more.md …] [--note "what changed"] [--tags a,b] [--type plan] [--folder NAME] [--no-wait] [--json] [--timeout SECONDS]
-  tandem wait <file.md> [--since CURSOR] [--json] [--timeout SECONDS]
+  tandem open <file.md> [more.md …] [--chat] [--note "what changed"] [--tags a,b] [--type plan] [--folder NAME] [--no-wait] [--json] [--timeout SECONDS]
+  tandem wait <file.md> [--since CURSOR] [--chat] [--json] [--timeout SECONDS]
+  tandem say <file.md> "answer" [--on "exact text"] [--file NEW.md] [--section HEADING]
   tandem suggest <file.md> [--section HEADING] [--file NEW.md]     (new text from --file or stdin)
   tandem edit <file.md> [--section HEADING] [--file NEW.md]
   tandem comment <file.md> [--on "exact text"] "comment"
@@ -58,6 +59,9 @@ Usage:
 
 open      Opens the file in Tandem and waits until the reviewer clicks Finish review.
 wait      Waits for the next review of an already-open file (resume after a crash with --since).
+--chat    Also wake when the reviewer writes in the document's Chat panel (exit 11). Answer with
+          \`tandem say\`, then wait again with \`tandem wait <file> --since CURSOR --chat\`.
+say       Answers in the Chat panel. --on points at a passage; --file proposes edits as suggestions.
 suggest   Proposes new text; the reviewer sees tracked suggestions to accept or reject.
 edit      Same, but applied directly if the reviewer allowed direct edits for this doc (else suggestions).
 comment   Adds a comment (anchored to --on text when found). reply/resolve answer and close threads.
@@ -67,9 +71,11 @@ diff      Unified diff between rounds; default: your last hand-off → current t
 
 Waiting never times out on its own; run it in the background and act when it exits.
 
-Exit codes: 0 approved · 10 changes requested or comments only · 3 --timeout reached · 1 error · 2 usage
---json prints { outcome, note, cursor, summary, path, changes } on exit;
-changes is a unified diff of what the reviewer edited by hand (null if nothing).
+Exit codes: 0 approved · 10 changes requested or comments only · 11 chat message (--chat) · 3 --timeout reached · 1 error · 2 usage
+--json prints { outcome, note, cursor, summary, path, changes, chat } on exit;
+changes is a unified diff of what the reviewer edited by hand (null if nothing);
+chat lists the reviewer's chat messages: { by, body, context: { quote, section, table, round } }.
+On a chat message outcome is "chat" and the review fields are null.
 Set TANDEM_ACTOR to name yourself in history (default "agent").`;
 
 interface Parsed {
@@ -131,6 +137,7 @@ export async function runCli(args: string[], deps: Deps = defaultDeps()): Promis
       }
       case "suggest":
       case "edit":
+      case "say":
       case "comment":
       case "reply":
       case "resolve":
@@ -208,6 +215,7 @@ async function openAndWait(deps: Deps, command: string, path: string, flags: Map
   }
   if (!json) deps.log(`Waiting for review… (resume with --since ${cursor})`);
 
+  const chat = flags.has("chat");
   const timeout = typeof flags.get("timeout") === "string" ? Number(flags.get("timeout")) : undefined;
   const deadline = timeout !== undefined ? Date.now() + timeout * 1000 : Infinity;
 
@@ -224,6 +232,7 @@ async function openAndWait(deps: Deps, command: string, path: string, flags: Map
         path,
         since: cursor,
         timeoutSeconds: Math.min(WAIT_CHUNK_SECONDS, remaining || WAIT_CHUNK_SECONDS),
+        ...(chat ? { chat: true, actor: actorName() } : {}),
       }, (WAIT_CHUNK_SECONDS + 15) * 1000);
     } catch (err) {
       // Tandem quit or restarted, or the doc was closed: wait for Tandem to be running again
@@ -239,12 +248,21 @@ async function openAndWait(deps: Deps, command: string, path: string, flags: Map
       cursor = Number(result.cursor ?? cursor);
       continue;
     }
-    const event = (result.events as Array<Record<string, any>>).findLast(
-      (e) => e.type === "review.completed" && Date.parse(String(e.createdAt)) >= notBefore,
-    );
+    const events = result.events as Array<Record<string, any>>;
+    const event = events.findLast((e) => e.type === "review.completed" && Date.parse(String(e.createdAt)) >= notBefore);
     cursor = Number(result.cursor ?? cursor);
+    const messages = chat ? events.filter((e) => e.type === "chat.message" && Date.parse(String(e.createdAt)) >= notBefore) : [];
+    if (!event && messages.length) return reportChat(deps, path, cursor, messages, flags);
     if (!event) continue;
-    const out = { outcome: event.outcome, note: event.note ?? null, cursor, summary: event.summary ?? null, path, changes: event.changes ?? null };
+    const out = {
+      outcome: event.outcome,
+      note: event.note ?? null,
+      cursor,
+      summary: event.summary ?? null,
+      path,
+      changes: event.changes ?? null,
+      chat: (event.chat as unknown[] | undefined) ?? [],
+    };
     if (json) {
       deps.log(JSON.stringify(out));
     } else {
@@ -256,9 +274,33 @@ async function openAndWait(deps: Deps, command: string, path: string, flags: Map
         const n = String(event.changes).split("\n").filter((l: string) => /^[+-](?![+-])/.test(l)).length;
         deps.log(`The reviewer edited the text directly (${n} changed line(s)). See them with: tandem diff ${quote(path)}`);
       }
+      for (const m of out.chat as Array<Record<string, any>>) deps.log(chatLine(m));
     }
     return event.outcome === "approve" ? EXIT.approved : EXIT.changes;
   }
+}
+
+/** The reviewer wrote in the Chat panel: print it (with what they were looking at) and exit 11. */
+function reportChat(deps: Deps, path: string, cursor: number, events: Array<Record<string, any>>, flags: Map<string, string | true>): number {
+  const messages = events.map((m) => ({ id: m.id, by: m.by, body: m.body, context: m.context ?? {}, at: m.createdAt }));
+  if (flags.has("json")) {
+    deps.log(JSON.stringify({ outcome: "chat", note: null, cursor, summary: null, path, changes: null, chat: messages }));
+  } else {
+    const who = flags.has("__multi") ? `${basename(path)}: ` : "";
+    for (const m of messages) deps.log(`${who}${chatLine(m)}`);
+    deps.log(`Answer with: tandem say ${quote(path)} "…"   then: tandem wait ${quote(path)} --since ${cursor} --chat`);
+  }
+  return EXIT.chat;
+}
+
+function chatLine(m: Record<string, any>): string {
+  const c = (m.context ?? {}) as Record<string, any>;
+  const where = [
+    c.section ? `in “${c.section}”` : "",
+    c.table?.row || c.table?.column ? `table ${[c.table.row && `row “${c.table.row}”`, c.table.column && `column “${c.table.column}”`].filter(Boolean).join(", ")}` : "",
+    c.quote ? `about “${String(c.quote).slice(0, 200)}”` : "",
+  ].filter(Boolean);
+  return `Chat from ${m.by}${where.length ? ` (${where.join("; ")})` : ""}: ${m.body}`;
 }
 
 function actorName(): string {
@@ -306,6 +348,23 @@ async function agentAction(deps: Deps, command: string, path: string, rest: stri
       const how = result.mode === "edit" ? "Applied directly" : `Added ${result.suggestions.length} suggestion(s) for review`;
       deps.log(`${how}${result.direct ? ` (${result.direct} block(s) like tables/code were replaced directly)` : ""}.`);
       if (command === "edit" && result.mode !== "edit") deps.log("This doc takes agent edits as suggestions; the reviewer can allow direct edits in Tandem.");
+      return 0;
+    }
+  } else if (command === "say") {
+    const body = words.join(" ");
+    if (!body) return usage(deps, `tandem say <file.md> "answer" [--on "exact text"] [--file NEW.md] [--section HEADING]`);
+    const context: Record<string, unknown> = {};
+    if (typeof flags.get("on") === "string") context.on = flags.get("on");
+    const fileFlag = flags.get("file");
+    if (typeof fileFlag === "string") {
+      const section = typeof flags.get("section") === "string" ? String(flags.get("section")) : undefined;
+      const proposed = await call(deps, server, `/api/docs/${id}/propose`, { text: readFileSync(resolve(fileFlag), "utf8"), section, mode: "suggest", actor });
+      context.suggestions = proposed.suggestions ?? [];
+    }
+    result = await call(deps, server, `/api/docs/${id}/chat`, { role: "agent", body, context, actor });
+    if (!flags.has("json")) {
+      const n = (context.suggestions as unknown[] | undefined)?.length ?? 0;
+      deps.log(`Said in Tandem's Chat panel${n ? ` with ${n} proposed change(s)` : ""}.`);
       return 0;
     }
   } else if (command === "comment") {

@@ -98,6 +98,11 @@ export class Store {
         created_at TEXT NOT NULL,
         PRIMARY KEY (doc_id, n)
       );
+      CREATE TABLE IF NOT EXISTS chat_delivered (
+        doc_id TEXT NOT NULL,
+        sequence INTEGER NOT NULL,
+        PRIMARY KEY (doc_id, sequence)
+      );
     `);
     this.migrate();
   }
@@ -196,6 +201,30 @@ export class Store {
       docId: String(r.doc_id),
       createdAt: String(r.created_at),
     }));
+  }
+
+  eventsOfType(docId: string, type: string): ReviewEvent[] {
+    const rows = this.db
+      .prepare("SELECT * FROM events WHERE doc_id = ? AND type = ? ORDER BY sequence")
+      .all(docId, type) as Record<string, string | number>[];
+    return rows.map((r) => ({
+      ...JSON.parse(String(r.payload)),
+      sequence: Number(r.sequence),
+      type: String(r.type),
+      docId: String(r.doc_id),
+      createdAt: String(r.created_at),
+    }));
+  }
+
+  /** Chat messages an agent has already received live (so Finish review doesn't repeat them). */
+  markChatDelivered(docId: string, sequences: number[]) {
+    const stmt = this.db.prepare("INSERT OR IGNORE INTO chat_delivered (doc_id, sequence) VALUES (?, ?)");
+    for (const seq of sequences) stmt.run(docId, seq);
+  }
+
+  chatDelivered(docId: string): Set<number> {
+    const rows = this.db.prepare("SELECT sequence FROM chat_delivered WHERE doc_id = ?").all(docId) as { sequence: number }[];
+    return new Set(rows.map((r) => Number(r.sequence)));
   }
 
   latestSequence(): number {

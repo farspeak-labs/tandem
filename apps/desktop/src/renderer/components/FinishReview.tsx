@@ -47,7 +47,18 @@ export function FinishReview(p: { api: TandemApi; status: DocStatus; openComment
         Finish review
       </button>
       {open && (
-        <div className="popover finish__panel" role="dialog" aria-label="Finish review">
+        <div
+          className="popover finish__panel"
+          role="dialog"
+          aria-label="Finish review"
+          onKeyDown={(e) => {
+            // ⇧↩ (or ⌘↩) sends the review from anywhere in the panel.
+            if (e.key === "Enter" && (e.shiftKey || e.metaKey || e.ctrlKey) && !sent && !busy) {
+              e.preventDefault();
+              void submit();
+            }
+          }}
+        >
           {sent ? (
             <div className="finish__done">
               <div className="finish__check" aria-hidden="true">
@@ -80,22 +91,24 @@ export function FinishReview(p: { api: TandemApi; status: DocStatus; openComment
                 ))}
               </fieldset>
               <textarea
+                autoFocus
                 className="field"
                 placeholder="Note for the agent (optional)"
                 rows={3}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void submit();
-                }}
               />
               {error && <div className="error-text">{error}</div>}
               <div className="finish__actions">
                 <button className="text-button" onClick={() => setOpen(false)}>
                   Cancel
                 </button>
-                <button className="primary-button" disabled={busy} onClick={submit}>
-                  {busy ? "Sending…" : "Submit review"}
+                <button className="primary-button" disabled={busy} onClick={submit} title="Submit review (⇧↩)">
+                  {busy ? "Sending…" : (
+                    <>
+                      Submit review <span className="kbd-hint">⇧↩</span>
+                    </>
+                  )}
                 </button>
               </div>
             </>

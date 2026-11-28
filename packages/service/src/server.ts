@@ -142,7 +142,8 @@ export async function startService(opts: ServiceOptions = {}): Promise<RunningSe
       // A client that disconnects mid-wait must not leave an orphaned waiter behind.
       const abort = new AbortController();
       res.on("close", () => abort.abort());
-      const events = await docs.wait(open.docId, since, seconds * 1000, abort.signal);
+      const chat = body.chat === true ? { actor: typeof body.actor === "string" && body.actor.trim() ? body.actor.trim() : "agent" } : undefined;
+      const events = await docs.wait(open.docId, since, seconds * 1000, abort.signal, chat);
       if (res.writableEnded || res.destroyed) return;
       const cursor = events.length ? events[events.length - 1].sequence : since;
       return json(res, 200, { events, timedOut: events.length === 0, cursor });
@@ -304,6 +305,12 @@ export async function startService(opts: ServiceOptions = {}): Promise<RunningSe
       });
     }
 
+    // The document's chat with its agents, and who is listening (works whether or not the doc is open).
+    if (parts[0] === "api" && parts[1] === "docs" && parts[2] && parts[3] === "chat" && method === "GET") {
+      if (!docs.store.getDoc(parts[2])) return json(res, 404, { error: "unknown document" });
+      return json(res, 200, { messages: docs.chatMessages(parts[2]), presence: docs.presence(parts[2]) });
+    }
+
     // Images and transcluded files next to a document, confined to the document's folder tree.
     if (parts[0] === "api" && parts[1] === "docs" && parts[2] && parts[3] === "file" && method === "GET") {
       const rec = docs.store.getDoc(parts[2]);
@@ -328,6 +335,7 @@ export async function startService(opts: ServiceOptions = {}): Promise<RunningSe
           lastSavedAt: open.lastSavedAt,
           lastError: open.lastError,
           agentWaiting: open.agentWaiting,
+          chat: docs.presence(open.docId),
           status: docs.store.getDoc(open.docId)?.status ?? "draft",
           agentEdits: docs.store.getDoc(open.docId)?.agentEdits ?? "suggest",
           presence: open.room.presence(),
@@ -359,6 +367,12 @@ export async function startService(opts: ServiceOptions = {}): Promise<RunningSe
           section: typeof body.section === "string" ? body.section : undefined,
         });
         return json(res, 200, { ...result, policy, requested: body.mode ?? "suggest" });
+      }
+      if (sub === "chat" && method === "POST") {
+        const body = await readJson(req);
+        const role = body.role === "agent" ? "agent" : "reviewer";
+        const context = body.context && typeof body.context === "object" && !Array.isArray(body.context) ? (body.context as Record<string, unknown>) : undefined;
+        return json(res, 200, docs.chat(open.docId, { role, by: String(body.actor ?? actor), body: String(body.body ?? ""), context }));
       }
       if (sub === "comment" && method === "POST") {
         const body = await readJson(req);

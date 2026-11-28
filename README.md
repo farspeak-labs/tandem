@@ -6,7 +6,8 @@ Plans stay plain Markdown files in your repos. Review feedback is stored in the 
 
 ## What it does
 
-- **Reliable hand-off.** `tandem open` waits for your review without timing out, survives app restarts, and can be resumed with `--since`. Exit codes tell the agent what happened: `0` approved, `10` changes requested or comments only.
+- **Reliable hand-off.** `tandem open` waits for your review without timing out, survives app restarts, and can be resumed with `--since`. Exit codes tell the agent what happened: `0` approved, `10` changes requested or comments only, `11` a chat message.
+- **Chat beside the document.** View ▸ Chat (⌘⇧K) talks to the agent that handed the document over. Each message carries what you're looking at (selection, section, table row and column); the agent answers with `tandem say`, can point at a passage or propose edits as suggestions, and any exchange can be pinned as a comment. Agents hear you live when they wait with `--chat`; otherwise messages go with your review.
 - **A real editor.** Rich and source views kept in sync, Edit / Suggest / View modes (plans open in Suggest), threaded comments, accept/reject, a formatting toolbar, outline, find & replace, and a status line.
 - **Your formatting is safe.** Text you didn't touch is written back byte-for-byte; an edit rewrites only the block (or table row) it changed. Saves are atomic.
 - **Agents edit live.** Agents can propose a revision (`tandem suggest`), comment, reply and resolve; changes appear in your open document as tracked suggestions, with the agent's name and caret. Outside edits to the file merge in without losing your unsaved work.
@@ -41,6 +42,8 @@ Paste [`docs/agent-instructions.md`](docs/agent-instructions.md) into your agent
 ```bash
 tandem open plan.md --json                      # hand over and wait (run it in the background)
 tandem wait plan.md --since <cursor> --json     # resume after an interruption
+tandem open plan.md --json --chat               # also wake on the reviewer's chat messages (exit 11)
+tandem say plan.md --on "exact text" "Answer"   # reply in the Chat panel
 tandem suggest plan.md --section "Phase 1" --file new.md
 tandem reply plan.md c3 "Done."                 # also: comment, resolve, watch, history, diff, export
 ```

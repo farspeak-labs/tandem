@@ -44,8 +44,15 @@ interface Props {
   onOutline(): void;
   toolbarOpen: boolean;
   onToolbar(): void;
+  chatOpen: boolean;
+  onChat(): void;
+  /** Agent answers that arrived while the chat was closed. */
+  chatUnread: number;
+  /** An agent is listening to (or reading) the chat. */
+  chatListening: boolean;
 }
 
+/** A dot when saved (the time is in its tooltip); words only while saving or when a save failed. */
 function SaveIndicator({ status }: { status: DocStatus }) {
   const label =
     status.saveState === "saving"
@@ -56,9 +63,9 @@ function SaveIndicator({ status }: { status: DocStatus }) {
           ? `Saved ${relativeTime(status.lastSavedAt)}`
           : "Saved";
   return (
-    <span className={`save-state save-${status.saveState}`} title={status.lastSavedAt ?? undefined}>
+    <span className={`save-state save-${status.saveState}`} title={label} aria-label={label}>
       <span className="dot" />
-      {label}
+      {status.saveState !== "saved" && label}
     </span>
   );
 }
@@ -113,16 +120,18 @@ export function Header(p: Props) {
 
       <div className="titlebar__status">
         <SaveIndicator status={p.status} />
-        {p.status.planStatus && showReview && (
-          <span title={STATUS_HINTS[p.status.planStatus] ?? ""}>
-            <StatusBadge status={p.status.planStatus} />
-          </span>
-        )}
-        {p.status.agentWaiting > 0 && (
-          <span className="badge badge--agent" title="An agent is waiting for your review">
+        {p.status.agentWaiting > 0 ? (
+          <span className="badge badge--agent" title={`An agent is waiting for your review${p.status.planStatus ? ` · ${STATUS_HINTS[p.status.planStatus] ?? p.status.planStatus}` : ""}`}>
             <span className="pulse" />
             {p.status.agentWaiting > 1 ? `${p.status.agentWaiting} agents waiting` : "Agent waiting"}
           </span>
+        ) : (
+          p.status.planStatus &&
+          showReview && (
+            <span title={STATUS_HINTS[p.status.planStatus] ?? ""}>
+              <StatusBadge status={p.status.planStatus} />
+            </span>
+          )
         )}
         {p.peers.length > 0 && (
           <span className="peers">
@@ -136,19 +145,56 @@ export function Header(p: Props) {
       </div>
 
       <div className="titlebar__controls">
-        <button
-          className={`icon-button ${p.outlineOpen ? "is-on" : ""}`}
-          aria-pressed={p.outlineOpen}
-          onClick={p.onOutline}
-          title={withKey(p.outlineOpen ? "Hide outline" : "Show outline", "Mod-Shift-o")}
-          aria-label="Outline"
-        >
-          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
-            <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" />
-            <path d="M6 2.75v10.5" />
-            <path d="M3.4 5.5h1M3.4 7.7h1M3.4 9.9h1" strokeWidth="1.2" />
-          </svg>
-        </button>
+        <div className="titlebar__icons">
+          <button
+            className={`icon-button ${p.outlineOpen ? "is-on" : ""}`}
+            aria-pressed={p.outlineOpen}
+            onClick={p.onOutline}
+            title={withKey(p.outlineOpen ? "Hide outline" : "Show outline", "Mod-Shift-o")}
+            aria-label="Outline"
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+              <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" />
+              <path d="M6 2.75v10.5" />
+              <path d="M3.4 5.5h1M3.4 7.7h1M3.4 9.9h1" strokeWidth="1.2" />
+            </svg>
+          </button>
+          <button
+            className={`icon-button ${p.view === "source" ? "is-on" : ""}`}
+            aria-pressed={p.view === "source"}
+            onClick={() => p.onView(p.view === "source" ? "rich" : "source")}
+            title={p.view === "source" ? "Show formatted text" : "Show Markdown source"}
+            aria-label="Markdown source"
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5" />
+            </svg>
+          </button>
+          <button
+            className={`icon-button ${p.historyOpen ? "is-on" : ""}`}
+            aria-pressed={p.historyOpen}
+            onClick={p.onHistory}
+            title="Plan history"
+            aria-label="History"
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" strokeWidth="1.4" />
+              <path d="M8 4.5V8l2.5 1.6" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+          <button
+            className={`icon-button chat-button ${p.chatOpen ? "is-on" : ""} ${p.chatListening ? "is-listening" : ""}`}
+            aria-pressed={p.chatOpen}
+            onClick={p.onChat}
+            title={withKey(`Chat${p.chatListening ? " — an agent is listening" : ""}`, "Mod-Shift-k")}
+            aria-label="Chat"
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round">
+              <path d="M3 4.5A1.5 1.5 0 0 1 4.5 3h7A1.5 1.5 0 0 1 13 4.5v5a1.5 1.5 0 0 1-1.5 1.5H7.5L5 13v-2h-.5A1.5 1.5 0 0 1 3 9.5z" />
+            </svg>
+            {p.chatUnread > 0 && <span className="chat-button__unread">{p.chatUnread}</span>}
+          </button>
+        </div>
         <Segmented
           label="Mode"
           value={p.mode}
@@ -159,27 +205,6 @@ export function Header(p: Props) {
             { value: "view", label: "View" },
           ]}
         />
-        <Segmented
-          label="View"
-          value={p.view}
-          onChange={p.onView}
-          options={[
-            { value: "rich", label: "Rich" },
-            { value: "source", label: "Source" },
-          ]}
-        />
-        <button
-          className={`tool-button ${p.historyOpen ? "is-on" : ""}`}
-          aria-pressed={p.historyOpen}
-          onClick={p.onHistory}
-          title="Plan history"
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-            <circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" strokeWidth="1.5" />
-            <path d="M8 4.5V8l2.5 1.6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-          History
-        </button>
         <Menu
           label="Review actions"
           items={[

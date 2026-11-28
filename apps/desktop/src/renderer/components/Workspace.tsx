@@ -33,6 +33,8 @@ import { Header } from "./Header";
 import { History } from "./History";
 import { ReviewRail } from "./ReviewRail";
 import { SourceView } from "./SourceView";
+import { ChatPanel } from "./ChatPanel";
+import { findText, useChat } from "../lib/chat";
 
 export type ViewKind = "rich" | "source";
 
@@ -89,6 +91,9 @@ export function Workspace({ session, api, initialMode = "suggest", note = false 
     if (narrow) setOutlineOverlay((o) => !o);
     else setOutlinePref((o) => !o);
   }, [narrow, setOutlinePref]);
+  const [chatOpen, setChatOpen] = useStoredFlag("tandem.chat", false);
+  const toggleChat = useCallback(() => setChatOpen((o) => !o), [setChatOpen]);
+  const chat = useChat(api, chatOpen);
   const [find, setFind] = useState<{ open: boolean; replace: boolean; tick: number }>({ open: false, replace: false, tick: 0 });
   const [linkOpen, setLinkOpen] = useState(false);
   const scrollerRef = useRef<HTMLElement>(null);
@@ -213,6 +218,9 @@ export function Workspace({ session, api, initialMode = "suggest", note = false 
         if (!richActive) return;
         e.preventDefault();
         stepReview(e.code === "ArrowDown" ? 1 : -1);
+      } else if (mod && e.shiftKey && !e.altKey && e.code === "KeyK") {
+        e.preventDefault();
+        if (!writeRef.current) toggleChat();
       } else if (mod && !e.altKey && !e.shiftKey && e.code === "KeyK") {
         if (!richActive || modeRef.current !== "edit") return;
         e.preventDefault();
@@ -228,7 +236,7 @@ export function Workspace({ session, api, initialMode = "suggest", note = false 
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [status, newComment, editor, view, openFind, toggleOutline, stepReview, richActive, find.open, toggleWrite]);
+  }, [status, newComment, editor, view, openFind, toggleOutline, stepReview, richActive, find.open, toggleWrite, toggleChat]);
 
   // Hook for native menu items (main process): dispatchEvent(new CustomEvent("tandem:command", { detail })).
   useEffect(() => {
@@ -237,6 +245,9 @@ export function Workspace({ session, api, initialMode = "suggest", note = false 
       if (cmd === "toggleToolbar") setToolbarOpen((v) => !v);
       else if (cmd === "toggleOutline") toggleOutline();
       else if (cmd === "toggleWrite") toggleWrite();
+      else if (cmd === "toggleChat") {
+        if (!writeRef.current) toggleChat();
+      }
       else if (cmd === "find") openFind(false);
       else if (cmd === "replace") openFind(true);
       else if (cmd === "nextReview") stepReview(1);
@@ -251,7 +262,44 @@ export function Workspace({ session, api, initialMode = "suggest", note = false 
     };
     window.addEventListener("tandem:command", onCommand);
     return () => window.removeEventListener("tandem:command", onCommand);
-  }, [setToolbarOpen, toggleOutline, toggleWrite, openFind, stepReview, editor]);
+  }, [setToolbarOpen, toggleOutline, toggleWrite, toggleChat, openFind, stepReview, editor]);
+
+  // The agent pointed at a passage: select it and bring it into view.
+  const pointAt = useCallback(
+    (text: string) => {
+      if (!editor) return false;
+      setView("rich");
+      setHistoryOpen(false);
+      const hit = findText(editor.state.doc, text);
+      if (!hit) return false;
+      editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, hit.from, hit.to)));
+      scrollToPos(editor.view, hit.from, true);
+      editor.view.focus();
+      return true;
+    },
+    [editor],
+  );
+  const showSuggestions = useCallback(
+    (ids: string[]) => {
+      if (!editor) return;
+      const want = new Set(ids);
+      let at: { pos: number; id: string } | null = null;
+      editor.state.doc.descendants((node, pos) => {
+        if (at) return false;
+        const id = [node, ...node.marks].map((x) => x.attrs?.id as string | undefined).find((x) => x && want.has(x));
+        if (id) at = { pos, id };
+        return true;
+      });
+      if (!at) return;
+      const { pos, id } = at as { pos: number; id: string };
+      setView("rich");
+      setHistoryOpen(false);
+      editor.view.dispatch(editor.state.tr.setSelection(TextSelection.near(editor.state.doc.resolve(Math.min(pos + 1, editor.state.doc.content.size)))));
+      setActiveId(id);
+      scrollToPos(editor.view, pos, true);
+    },
+    [editor],
+  );
 
   // Highlight state lives outside the shared schema, so style it by id.
   const dynamicCss = useMemo(() => {
@@ -304,6 +352,10 @@ export function Workspace({ session, api, initialMode = "suggest", note = false 
         onOutline={toggleOutline}
         toolbarOpen={toolbarOpen}
         onToolbar={() => setToolbarOpen((v) => !v)}
+        chatOpen={chatOpen}
+        onChat={toggleChat}
+        chatUnread={chat.unread}
+        chatListening={chat.presence.listening.length + chat.presence.reading.length > 0}
         onDocComment={() => {
           setDocDraft(true);
           setActiveId("__docdraft");
@@ -351,6 +403,17 @@ export function Workspace({ session, api, initialMode = "suggest", note = false 
           </div>
           {view === "source" && !historyOpen && <SourceView api={api} session={session} />}
         </main>
+        {chatOpen && !write && editor && (
+          <ChatPanel
+            api={api}
+            editor={editor}
+            messages={chat.messages}
+            presence={chat.presence}
+            onClose={() => setChatOpen(false)}
+            onPoint={pointAt}
+            onSuggestions={showSuggestions}
+          />
+        )}
         {find.open && richActive && editor && (
           <FindBar
             editor={editor}
