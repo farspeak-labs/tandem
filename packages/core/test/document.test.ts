@@ -65,6 +65,17 @@ describe("TandemDocument", () => {
     expect(b.toMarkdown()).toBe(SAMPLE);
   });
 
+  it("a soft line break inside a paragraph is a space in the editor, and the file keeps its lines", () => {
+    const src = "Every item is stamped with the **session\nthat created it** and a\nfriendly `label\nhere`.\n\nNext.\n";
+    const doc = TandemDocument.fromMarkdown(src);
+    const text = (doc.toJSON().content![0].content ?? []).map((n) => n.text ?? "").join("");
+    expect(text).toBe("Every item is stamped with the session that created it and a friendly label here.");
+    expect(doc.toMarkdown()).toBe(src);
+    // An edited paragraph is written back on one line.
+    firstParagraphText(doc).insert(0, "Now ");
+    expect(doc.toMarkdown().split("\n")[0]).toBe("Now Every item is stamped with the **session that created it** and a friendly `label here`.");
+  });
+
   it("rewrites only the edited block", () => {
     const doc = TandemDocument.fromMarkdown(SAMPLE);
     firstParagraphText(doc).insert(0, "New ");

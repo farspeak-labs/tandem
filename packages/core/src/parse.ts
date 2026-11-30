@@ -35,6 +35,13 @@ export interface ParsedDocument {
   suggestions: ReviewMap;
 }
 
+/**
+ * A line break inside a paragraph is a soft break: Markdown renders it as a space. The editor shows
+ * text with pre-wrap, so keeping the newline would break the line on screen. Untouched blocks still
+ * write back their original source, newlines and all.
+ */
+const softBreaks = (text: string) => text.replace(/[ \t]*\n[ \t]*/g, " ");
+
 // ---------------------------------------------------------------- CriticMarkup tokens
 
 interface CriticToken {
@@ -181,7 +188,7 @@ class Converter {
       case "text":
         return "tokens" in token && token.tokens?.length
           ? this.inline(token.tokens, marks)
-          : this.text(decodeEntities((token as Tokens.Text).text), marks);
+          : this.text(softBreaks(decodeEntities((token as Tokens.Text).text)), marks);
       case "escape":
         return this.text((token as Tokens.Escape).text, marks);
       case "strong":
@@ -191,7 +198,7 @@ class Converter {
       case "del":
         return this.inline((token as Tokens.Del).tokens, [...marks, { type: "strike" }]);
       case "codespan":
-        return this.text(decodeEntities((token as Tokens.Codespan).text), [...marks, { type: "code" }]);
+        return this.text(softBreaks(decodeEntities((token as Tokens.Codespan).text)), [...marks, { type: "code" }]);
       case "br":
         return [{ type: "hardBreak" }];
       case "link": {
