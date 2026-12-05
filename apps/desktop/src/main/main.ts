@@ -412,7 +412,7 @@ function showNotes(then?: string) {
     if (then) win.webContents.send("tandem:command", then);
   });
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/.test(url)) void shell.openExternal(url);
+    if (/^(?:https?:|mailto:|tandem:)/i.test(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
   const devUrl = process.env.TANDEM_RENDERER_URL;
@@ -475,7 +475,7 @@ function showDoc(docId: string, path: string) {
   win.on("closed", () => windows.delete(docId));
   win.once("ready-to-show", () => win.show());
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/.test(url)) void shell.openExternal(url);
+    if (/^(?:https?:|mailto:|tandem:)/i.test(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
   win.webContents.on("page-title-updated", () => undefined);

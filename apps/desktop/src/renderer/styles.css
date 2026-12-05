@@ -683,6 +683,11 @@ button {
   text-decoration-color: var(--doc-link-line);
   text-underline-offset: 4px;
 }
+/* A plain click opens links while reading or reviewing (⌘-click in Edit mode). */
+.mode-view .tandem-prose a[href],
+.mode-suggest .tandem-prose a[href] {
+  cursor: pointer;
+}
 
 .tandem-prose ul,
 .tandem-prose ol {

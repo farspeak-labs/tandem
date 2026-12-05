@@ -21,6 +21,7 @@ import type { Mode } from "../editor/suggest-mode";
 import { useTandemEditor } from "../editor/useTandemEditor";
 import { FindBar } from "./FindBar";
 import { FormatBubble } from "./FormatBubble";
+import { LinkMenu } from "./LinkMenu";
 import { LinkPrompt } from "./LinkPrompt";
 import { MetadataCard } from "./MetadataCard";
 import { ChangesBanner } from "./ChangesBanner";
@@ -379,6 +380,7 @@ export function Workspace({ session, api, initialMode = "suggest", note = false 
               {editor && <MetadataCard session={session} onEdit={() => setView("source")} />}
               {editor && <EditorContent editor={editor} />}
               {editor && <FormatBubble editor={editor} session={session} mode={mode} onComment={newComment} />}
+              {editor && <LinkMenu editor={editor} mode={mode} onEdit={() => setLinkOpen(true)} />}
             </article>
             {historyOpen ? (
               <History api={api} lastReview={status.lastReview} roundTick={status.roundTick} onClose={closeHistory} />

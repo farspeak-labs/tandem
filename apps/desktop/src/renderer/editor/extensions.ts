@@ -7,6 +7,7 @@ import { ME, type Session } from "../lib/session";
 import { DraftComment } from "./draft-comment";
 import { EditorKeys } from "./editor-keys";
 import { FindReplace } from "./find-replace";
+import { LinkClicks } from "./link-clicks";
 import { MermaidDiagrams } from "./mermaid";
 import { MmdRender } from "./mmd-render";
 import { ReviewChanges } from "./review-changes";
@@ -41,6 +42,7 @@ export function editorExtensions(session: Session, suggest: Partial<SuggestModeO
     TableCellGuard,
     EditorKeys.configure({ getMode: suggest.getMode ?? (() => "edit") }),
     FindReplace,
+    LinkClicks.configure({ getMode: suggest.getMode ?? (() => "edit") }),
     MermaidDiagrams,
     MmdRender,
     WriteMode.configure({ isWriting, getMode: suggest.getMode ?? (() => "edit") }),
