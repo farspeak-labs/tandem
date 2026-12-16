@@ -233,6 +233,10 @@ app.whenReady().then(async () => {
   service.docs.on((e) => {
     if (e.type === "agent.waiting") onAgentWaiting(e.docId, e.count);
     if (e.type === "doc.saved") windows.get(e.docId)?.setDocumentEdited(false);
+    // Live updates go to the windows over IPC, not a long-lived HTTP stream per window: Chromium allows six
+    // connections per host across all windows, and with a few documents open the streams took every one,
+    // so saves and reviews queued forever.
+    for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send("tandem:event", e);
   });
   defaultMarkdownApp = await isDefaultMarkdownApp().catch(() => false);
   buildMenu();

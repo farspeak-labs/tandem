@@ -18,6 +18,12 @@ contextBridge.exposeInMainWorld("tandem", {
   copy: (kind: "file" | "path" | "markdown" | "clean", paths: string[]) => ipcRenderer.invoke("tandem:copy", kind, paths),
   /** Native folder picker (adding a notebook); null if cancelled. */
   chooseFolder: (): Promise<string | null> => ipcRenderer.invoke("tandem:choose-folder"),
+  /** Service events (the same ones as /api/events/stream), delivered over IPC. Returns an unsubscribe. */
+  onEvent: (listener: (event: { type: string; docId?: string }) => void) => {
+    const handler = (_e: unknown, event: { type: string; docId?: string }) => listener(event);
+    ipcRenderer.on("tandem:event", handler);
+    return () => void ipcRenderer.removeListener("tandem:event", handler);
+  },
 });
 
 // Native menu commands → the page (Workspace / Library listen for "tandem:command").

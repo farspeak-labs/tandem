@@ -10,7 +10,12 @@ export type ServiceConnection = Omit<Connection, "docId">;
 
 declare global {
   interface Window {
-    tandem?: Partial<Connection> & { view?: string; platform?: string; chooseFolder?: () => Promise<string | null> };
+    tandem?: Partial<Connection> & {
+      view?: string;
+      platform?: string;
+      chooseFolder?: () => Promise<string | null>;
+      onEvent?: (listener: (event: { type: string; docId?: string }) => void) => () => void;
+    };
   }
 }
 

@@ -113,6 +113,11 @@ export class TandemApi {
       method: "POST",
       body: JSON.stringify({ outcome, note: note || undefined, actor: ACTOR }),
       headers: { "Content-Type": "application/json" },
+      // Never leave "Sending…" up forever: a review completes in milliseconds.
+      signal: AbortSignal.timeout(20_000),
+    }).catch((e: unknown) => {
+      if (e instanceof DOMException && e.name === "TimeoutError") throw new Error("Tandem didn't answer in 20 s — try again");
+      throw e;
     });
     return res.json();
   }
@@ -176,11 +181,20 @@ export class TandemApi {
   }
 
   /**
-   * Subscribes to `/api/events/stream` (SSE). Uses fetch rather than
+   * Subscribes to service events: over IPC inside the app, else `/api/events/stream` (SSE). Uses fetch rather than
    * EventSource so the bearer token can travel in a header. Reconnects with
    * backoff until the returned function is called.
    */
   subscribe(onEvent: (type: string, data: unknown) => void): () => void {
+    // In the app, events arrive over IPC: an HTTP stream per window would take one of Chromium's six
+    // connections per host, and enough open windows starve every other request (saves, reviews).
+    const ipc = typeof window === "undefined" ? undefined : window.tandem?.onEvent;
+    if (ipc) {
+      const docId = this.conn.docId;
+      return ipc((e) => {
+        if (!docId || e.docId === docId) onEvent(e.type, e);
+      });
+    }
     const controller = new AbortController();
     let delay = 500;
     const run = async () => {
